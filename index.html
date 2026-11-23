@@ -1017,6 +1017,7 @@ function toggleEditorMode(){
   editorMode=!editorMode;
   document.body.classList.toggle('editor-mode',editorMode);
   document.querySelectorAll('#app .panel').forEach(function(panel){
+    if(EDITOR_EXCLUDED_PANELS.indexOf(panel.id)!==-1)return;
     panel.querySelectorAll('h1,h2,h3,h4,p,li,td,th,div:not(.tab):not(.panel):not(.card):not(.grid2):not(.stat-grid):not(.table-wrap):not(.section-header):not(.section-title):not(.card-title):not(.alarm-grid):not(.piece-row):not(.search-wrap)').forEach(function(el){
       if(el.closest('button')||el.closest('label')||el.querySelector('input,textarea,select,button,canvas'))return;
       el.contentEditable=editorMode?'true':'false';
@@ -1028,14 +1029,24 @@ function toggleEditorMode(){
   if(b)b.textContent=editorMode?'💾 Sauvegarder les modifications':'✏️ Mode éditeur';
   if(!editorMode)saveEditorContent();
 }
+// Panneaux générés dynamiquement (galerie d'images base64 ~5 Mo) : jamais sauvegardés.
+// Les inclure dépassait la limite de 1 Mo d'un document Firestore ET le quota du localStorage.
+var EDITOR_EXCLUDED_PANELS=['panel-fassi-photos'];
 function saveEditorContent(){
   if(!currentUser||!currentUser.editeur)return;
   var data={};
   document.querySelectorAll('#app .panel').forEach(function(panel){
+    if(EDITOR_EXCLUDED_PANELS.indexOf(panel.id)!==-1)return;
     data[panel.id]=panel.innerHTML;
   });
+  var sizeKo=Math.round(JSON.stringify(data).length/1024);
+  if(sizeKo>900){
+    console.error('Contenu éditeur trop volumineux pour Firestore (limite 1 Mo) :',sizeKo,'Ko');
+    notify('⚠️ Contenu trop volumineux ('+sizeKo+' Ko, limite ~900 Ko) : modifications NON enregistrées');
+    return;
+  }
   // Copie locale de secours pour le hors-ligne.
-  try{localStorage.setItem('a7_editor_content',JSON.stringify(data));}catch(e){}
+  try{localStorage.setItem('a7_editor_content',JSON.stringify(data));}catch(e){console.error('Sauvegarde locale éditeur impossible :',e);}
   if(db){
     db.collection('app_config').doc('editor_content').set({
       panels:data,
@@ -1052,7 +1063,7 @@ function saveEditorContent(){
   }
 }
 function restoreEditorContent(data){
-  Object.keys(data||{}).forEach(function(id){var el=document.getElementById(id);if(el&&typeof data[id]==='string')el.innerHTML=data[id];});
+  Object.keys(data||{}).forEach(function(id){if(EDITOR_EXCLUDED_PANELS.indexOf(id)!==-1)return;var el=document.getElementById(id);if(el&&typeof data[id]==='string')el.innerHTML=data[id];});
 }
 
 // TABS
