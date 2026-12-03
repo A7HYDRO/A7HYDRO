@@ -864,12 +864,11 @@ var COMPTES=[
   {user:'cyril',pass:'a7hydro26140!',nom:'Cyril',choix:false},
   {user:'baptiste',pass:'a7hydro26140!',nom:'Baptiste',choix:false,editeur:true},
   {user:'dorian',pass:'a7hydro26140!',nom:'Dorian',choix:false,editeur:true},
-  {user:'aurelien',pass:'a7hydro26140!',nom:'Aurélien',choix:false},
-  {user:'jeremy',pass:'a7hydro26140!',nom:'Jérémy',choix:false},
   {user:'zizi',pass:'a7hydro26140!',nom:'Zizi',choix:false},
-  {user:'thierry',pass:'a7hydro26140!',nom:'Thierry',choix:false}
+  {user:'thierry',pass:'a7hydro26140!',nom:'Thierry',choix:false},
+  {user:'jean-louis',pass:'a7hydro26140!',nom:'Jean-Louis',choix:false}
 ];
-var TECHNICIENS=['Alex','Cyril','Baptiste','Dorian','Aurélien','Jérémy','Zizi','Thierry'];
+var TECHNICIENS=['Alex','Cyril','Baptiste','Dorian','Zizi','Thierry','Jean-Louis'];
 var currentUser=null;
 var editorMode=false;
 var editorOriginals={};
@@ -927,7 +926,7 @@ function lancerApp(compte){
   var wrap=document.getElementById('int-tech-wrap');
   if(wrap){
     if(compte.choix){
-      wrap.innerHTML='<label>Technicien</label><select id="int-tech" style="margin-bottom:14px;">'+TECHNICIENS.map(function(t){return'<option value="'+t+'">'+t+'</option>';}).join('')+'</select>';
+      wrap.innerHTML='<label>Technicien</label><select id="int-tech" onchange="toggleTechAutre()" style="margin-bottom:14px;"><option value="">— Choisir un technicien —</option>'+TECHNICIENS.map(function(t){return'<option value="'+t+'">'+t+'</option>';}).join('')+'<option value="__autre__">✏️ Autre (saisir un nom)…</option></select><input type="text" id="int-tech-autre" placeholder="Nom de la personne" autocomplete="off" style="display:none;margin-bottom:14px;">';
     } else {
       wrap.innerHTML='<label>Technicien</label><input type="text" id="int-tech" value="'+compte.nom+'" readonly style="margin-bottom:14px;opacity:.7;cursor:not-allowed;">';
     }
@@ -1132,7 +1131,7 @@ function applyScanToForm(d,dataUrl){
   if(techEl&&d.tech){
     if(techEl.tagName==='SELECT'){
       var opt=Array.prototype.slice.call(techEl.options).find(function(o){return o.value.toLowerCase()===String(d.tech).toLowerCase();});
-      if(opt)techEl.value=opt.value;
+      if(opt)techEl.value=opt.value;else{techEl.value='__autre__';toggleTechAutre();var ai=document.getElementById('int-tech-autre');if(ai)ai.value=d.tech;}
     } else if(!techEl.value){
       techEl.value=d.tech;
     }
@@ -1193,6 +1192,18 @@ function syncPiecesToKnowledgeBase(pieces){
 }
 
 // SAVE / EDIT INTERVENTION
+function toggleTechAutre(){
+  var sel=document.getElementById('int-tech'),inp=document.getElementById('int-tech-autre');
+  if(!sel||!inp)return;
+  var autre=sel.value==='__autre__';
+  inp.style.display=autre?'block':'none';
+  if(autre)inp.focus();
+}
+function getTechValue(){
+  var sel=document.getElementById('int-tech');if(!sel)return '';
+  if(sel.value==='__autre__'){var inp=document.getElementById('int-tech-autre');return inp?inp.value.trim():'';}
+  return sel.value.trim();
+}
 function canEdit(intervention){
   if(!currentUser)return false;
   if(currentUser.user==='atelier')return true;
@@ -1201,7 +1212,7 @@ function canEdit(intervention){
 
 function saveIntervention(){
   var date=document.getElementById('int-date').value;
-  var tech=document.getElementById('int-tech').value.trim();
+  var tech=getTechValue();
   var machine=document.getElementById('int-machine').value.trim();
   if(!date||!tech||!machine){alert('Date, technicien et machine sont obligatoires.');return;}
   var pieces=[];
@@ -1326,7 +1337,15 @@ function resetForm(){
 }
 
 // DASHBOARD
+function sortInterventionsByDate(){
+  interventions.sort(function(a,b){
+    var da=String(a.date||''),db_=String(b.date||'');
+    if(da!==db_)return da<db_?1:-1;
+    return (Number(b.id)||0)-(Number(a.id)||0);
+  });
+}
 function renderDashboard(){
+  sortInterventionsByDate();
   var now=new Date();
   var thisMonth=interventions.filter(function(i){var d=new Date(i.date);return d.getMonth()===now.getMonth()&&d.getFullYear()===now.getFullYear();});
   document.getElementById('stat-total').textContent=interventions.length;
@@ -1376,6 +1395,7 @@ function renderDashboard(){
 
 // HISTORIQUE
 function renderHistorique(){
+  sortInterventionsByDate();
   var search=(document.getElementById('hist-search').value||'').toLowerCase();
   var type=document.getElementById('hist-type').value;
   var statut=document.getElementById('hist-statut').value;
