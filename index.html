@@ -649,7 +649,7 @@ hr{border:none;border-top:1px solid var(--border);margin:16px 0;}
         <tbody>
           <tr><td class="mono">a7_session</td><td>Maintien de la connexion (rester connecté)</td><td>Jusqu'à déconnexion manuelle</td></tr>
           <tr><td class="mono">vgp_notifs_ignored</td><td>Mémoriser les alertes VGP déjà traitées</td><td>Persistant (effaçable via "Tout effacer")</td></tr>
-          <tr><td class="mono">a7_editor_content</td><td>Copie de secours du mode éditeur (la version commune est dans Firestore)</td><td>Jusqu'à modification suivante</td></tr>
+          <tr><td class="mono">a7_editor_edits</td><td>Copie de secours des textes modifiés en mode éditeur (la version commune est dans Firestore)</td><td>Jusqu'à modification suivante</td></tr>
           <tr><td class="mono">a7_offline_queue</td><td>File d'attente des saisies faites hors-ligne, en attente de synchronisation</td><td>Jusqu'à synchronisation réussie</td></tr>
           <tr><td class="mono">a7_cookie_consent</td><td>Mémoriser que le bandeau d'information a été lu</td><td>Persistant</td></tr>
         </tbody>
@@ -915,10 +915,10 @@ function lancerApp(compte){
   if(compte.editeur){
     var eb=document.createElement('button'); eb.id='editor-toggle'; eb.className='btn btn-info btn-sm'; eb.textContent='✏️ Mode éditeur'; eb.onclick=toggleEditorMode;
     var logout=document.querySelector('button[onclick="doLogout()"]'); if(logout&&logout.parentNode)logout.parentNode.insertBefore(eb,logout);
-    // Le contenu éditeur est désormais partagé via Firestore.
-    // En mode hors-ligne, on utilise seulement la dernière copie locale.
-    if(!db){var saved=localStorage.getItem('a7_editor_content'); if(saved){try{restoreEditorContent(JSON.parse(saved));}catch(e){console.warn('Contenu éditeur local non restauré',e);}}}
   }
+  // Textes modifiés par les éditeurs : copie locale d'abord (affichage immédiat), Firestore ensuite.
+  tagEditableElements();
+  applyEditorEdits(loadLocalEditorEdits());
   var d=new Date();
   var el=document.getElementById('dateDisplay');if(el)el.textContent=d.toLocaleDateString('fr-FR',{weekday:'short',day:'2-digit',month:'long',year:'numeric'});
   var di=document.getElementById('int-date');if(di)di.value=d.toISOString().split('T')[0];
@@ -999,71 +999,135 @@ alarmesHiab=mergeHiabAlarmLists([]);setFassiModel(fassiSelectedModel);renderFass
   db.collection('alarmes_hiab').orderBy('id','desc').onSnapshot(function(snap){alarmesHiab=mergeHiabAlarmLists(snap.docs.map(function(d){return Object.assign({},d.data(),{_fbId:d.id});}));renderAlarmes('hiab');},function(err){console.error('Erreur Firestore (alarmes_hiab) :',err);});
   // CONTENU ÉDITEUR PARTAGÉ : une seule version commune à tous les utilisateurs.
   db.collection('app_config').doc('editor_content').onSnapshot(function(snap){
-    if(snap.exists && snap.data() && snap.data().panels){
-      restoreEditorContent(snap.data().panels);
-      try{localStorage.setItem('a7_editor_content',JSON.stringify(snap.data().panels));}catch(e){}
-      var d=document.getElementById('confidentialite-date');
-      if(d && snap.data().updatedAt){try{d.textContent=new Date(snap.data().updatedAt).toLocaleDateString('fr-FR');}catch(e){}}
-    }
+    if(!snap.exists||!snap.data())return;
+    var dd=snap.data();
+    // Ancien format (dd.panels = onglets entiers) volontairement ignoré.
+    var edits=(dd.edits&&typeof dd.edits==='object')?dd.edits:{};
+    applyEditorEdits(edits);
+    try{localStorage.setItem('a7_editor_edits',JSON.stringify(edits));}catch(e){}
+    var dt=document.getElementById('confidentialite-date');
+    if(dt&&dd.updatedAt){try{dt.textContent=new Date(dd.updatedAt).toLocaleDateString('fr-FR');}catch(e){}}
   },function(err){console.error('Erreur Firestore (contenu éditeur) :',err);});
 }
 
 
 
-// MODE EDITEUR — réservé à Baptiste et Dorian
+// =====================================================================
+// MODE ÉDITEUR (v2) — réservé à Baptiste et Dorian
+// Principe : on ne sauvegarde QUE les textes modifiés (jamais des onglets entiers).
+//  - Au démarrage, chaque petit bloc de texte statique reçoit une clé = empreinte de son texte d'origine.
+//  - La sauvegarde = { clé : nouveau HTML } uniquement pour les blocs réellement modifiés.
+//  - Les zones générées par le code (historique, tableau de bord, formulaires, galerie...) ne sont
+//    jamais touchées : elles ne peuvent donc plus être écrasées par une vieille copie.
+// =====================================================================
+var EDITOR_BLOCKS='h1,h2,h3,h4,p,li,td,th,div';
+var EDITOR_BLOCK_ANY='div,p,li,td,th,h1,h2,h3,h4,table,ul,ol,tr,tbody,thead,section,form';
+var EDITOR_ORIG={};
+var editorTagged=false;
+function editorHash(str){var h=5381;for(var i=0;i<str.length;i++){h=((h<<5)+h+str.charCodeAt(i))|0;}return (h>>>0).toString(36);}
+function tagEditableElements(){
+  if(editorTagged)return;
+  editorTagged=true;
+  try{localStorage.removeItem('a7_editor_content');}catch(e){} // ancien format, supprimé
+  var seen={};
+  document.querySelectorAll('#app .panel').forEach(function(panel){
+    panel.querySelectorAll(EDITOR_BLOCKS).forEach(function(el){
+      if(el.id)return;
+      if(!(el.textContent||'').trim())return;
+      if(el.hasAttribute('onclick')||el.closest('button,label,select,textarea,.tab,a,[onclick]'))return;
+      if(el.querySelector('input,textarea,select,button,canvas,img,svg,[onclick],[id]:not(span):not(strong):not(em):not(b):not(i):not(a)'))return;
+      var subs=el.querySelectorAll(EDITOR_BLOCK_ANY);
+      for(var k=0;k<subs.length;k++){if((subs[k].textContent||'').trim())return;}
+      var anc=el.parentElement;
+      while(anc&&anc!==panel){if(anc.id)return;anc=anc.parentElement;} // zone à id = générée par le code
+      var base=editorHash(el.innerHTML);
+      seen[base]=(seen[base]||0)+1;
+      var key=base+'_'+seen[base];
+      el.setAttribute('data-ekey',key);
+      EDITOR_ORIG[key]=el.innerHTML;
+    });
+  });
+}
+function sanitizeEditorHTML(html){
+  var t=document.createElement('template');t.innerHTML=html;
+  t.content.querySelectorAll('script,iframe,object,embed,link,meta,style,form').forEach(function(n){n.remove();});
+  t.content.querySelectorAll('*').forEach(function(n){
+    Array.prototype.slice.call(n.attributes).forEach(function(at){
+      var name=at.name.toLowerCase(),val=String(at.value).trim().toLowerCase();
+      if(name.indexOf('on')===0||val.indexOf('javascript:')===0)n.removeAttribute(at.name);
+    });
+  });
+  return t.innerHTML;
+}
+function collectEditorEdits(){
+  var edits={};
+  document.querySelectorAll('[data-ekey]').forEach(function(el){
+    var k=el.getAttribute('data-ekey');
+    if(el.innerHTML!==EDITOR_ORIG[k])edits[k]=el.innerHTML;
+  });
+  return edits;
+}
+function applyEditorEdits(edits){
+  if(editorMode)return; // ne jamais écraser une saisie en cours
+  edits=edits||{};
+  document.querySelectorAll('[data-ekey]').forEach(function(el){
+    var k=el.getAttribute('data-ekey');
+    var target=(typeof edits[k]==='string')?sanitizeEditorHTML(edits[k]):EDITOR_ORIG[k];
+    if(el.innerHTML!==target)el.innerHTML=target;
+  });
+}
+function loadLocalEditorEdits(){
+  try{return JSON.parse(localStorage.getItem('a7_editor_edits')||'{}')||{};}catch(e){return {};}
+}
 function toggleEditorMode(){
   if(!currentUser||!currentUser.editeur)return;
+  tagEditableElements();
   editorMode=!editorMode;
   document.body.classList.toggle('editor-mode',editorMode);
-  document.querySelectorAll('#app .panel').forEach(function(panel){
-    if(EDITOR_EXCLUDED_PANELS.indexOf(panel.id)!==-1)return;
-    panel.querySelectorAll('h1,h2,h3,h4,p,li,td,th,div:not(.tab):not(.panel):not(.card):not(.grid2):not(.stat-grid):not(.table-wrap):not(.section-header):not(.section-title):not(.card-title):not(.alarm-grid):not(.piece-row):not(.search-wrap)').forEach(function(el){
-      if(el.closest('button')||el.closest('label')||el.querySelector('input,textarea,select,button,canvas'))return;
-      el.contentEditable=editorMode?'true':'false';
-      if(editorMode){el.style.outline='1px dashed rgba(245,194,0,.45)';el.style.outlineOffset='3px';}
-      else {el.style.outline='';el.style.outlineOffset='';}
-    });
+  document.querySelectorAll('[data-ekey]').forEach(function(el){
+    if(editorMode){el.contentEditable='true';el.style.outline='1px dashed rgba(245,194,0,.45)';el.style.outlineOffset='3px';}
+    else{el.removeAttribute('contenteditable');el.style.outline='';el.style.outlineOffset='';if(el.getAttribute('style')==='')el.removeAttribute('style');}
   });
   var b=document.getElementById('editor-toggle');
   if(b)b.textContent=editorMode?'💾 Sauvegarder les modifications':'✏️ Mode éditeur';
   if(!editorMode)saveEditorContent();
 }
-// Panneaux générés dynamiquement (galerie d'images base64 ~5 Mo) : jamais sauvegardés.
-// Les inclure dépassait la limite de 1 Mo d'un document Firestore ET le quota du localStorage.
-var EDITOR_EXCLUDED_PANELS=['panel-fassi-photos'];
 function saveEditorContent(){
   if(!currentUser||!currentUser.editeur)return;
-  var data={};
-  document.querySelectorAll('#app .panel').forEach(function(panel){
-    if(EDITOR_EXCLUDED_PANELS.indexOf(panel.id)!==-1)return;
-    data[panel.id]=panel.innerHTML;
-  });
-  var sizeKo=Math.round(JSON.stringify(data).length/1024);
-  if(sizeKo>900){
-    console.error('Contenu éditeur trop volumineux pour Firestore (limite 1 Mo) :',sizeKo,'Ko');
-    notify('⚠️ Contenu trop volumineux ('+sizeKo+' Ko, limite ~900 Ko) : modifications NON enregistrées');
+  var edits=collectEditorEdits();
+  var json=JSON.stringify(edits);
+  var nb=Object.keys(edits).length;
+  if(json.length>900000){
+    notify('⚠️ Contenu trop volumineux ('+Math.round(json.length/1024)+' Ko) : modifications NON enregistrées');
     return;
   }
-  // Copie locale de secours pour le hors-ligne.
-  try{localStorage.setItem('a7_editor_content',JSON.stringify(data));}catch(e){console.error('Sauvegarde locale éditeur impossible :',e);}
+  try{localStorage.setItem('a7_editor_edits',json);}catch(e){console.error('Sauvegarde locale éditeur impossible :',e);}
   if(db){
+    // set() sans merge : le document est remplacé en entier (les anciennes copies d'onglets disparaissent)
     db.collection('app_config').doc('editor_content').set({
-      panels:data,
+      edits:edits,
       updatedAt:new Date().toISOString(),
       updatedBy:currentUser.nom||currentUser.user||'Editeur'
-    },{merge:true}).then(function(){
-      notify('☁️ Modifications éditeur enregistrées et partagées avec tous les utilisateurs');
+    }).then(function(){
+      notify('☁️ '+nb+' modification(s) enregistrée(s) et partagée(s) avec tous les utilisateurs');
     }).catch(function(err){
       console.error('Échec sauvegarde contenu éditeur Firestore :',err);
-      notify('⚠️ Sauvegarde locale effectuée ; partage en ligne impossible pour le moment');
+      notify('⚠️ Échec de l\'enregistrement en ligne ('+(err&&err.code?err.code:'erreur')+') — copie locale seulement');
     });
   }else{
-    notify('📵 Modifications éditeur sauvegardées hors-ligne ; elles seront partagées au retour de la connexion');
+    notify('📵 Hors-ligne : '+nb+' modification(s) gardée(s) sur cet appareil seulement');
   }
 }
-function restoreEditorContent(data){
-  Object.keys(data||{}).forEach(function(id){if(EDITOR_EXCLUDED_PANELS.indexOf(id)!==-1)return;var el=document.getElementById(id);if(el&&typeof data[id]==='string')el.innerHTML=data[id];});
-}
+window.addEventListener('beforeunload',function(e){if(editorMode){e.preventDefault();e.returnValue='';}});
+document.addEventListener('paste',function(e){
+  if(!editorMode)return;
+  var t=e.target&&e.target.closest?e.target.closest('[data-ekey]'):null;
+  if(!t)return;
+  e.preventDefault();
+  var txt=(e.clipboardData||window.clipboardData).getData('text/plain');
+  document.execCommand('insertText',false,txt);
+});
+tagEditableElements();
 
 // TABS
 function showTab(name){
