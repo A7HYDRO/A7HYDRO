@@ -62,7 +62,8 @@ tr:hover td{background:rgba(245,194,0,.04);}
 .kb-result-meta{font-size:11px;color:var(--text2);margin-bottom:8px;font-family:DM Mono,monospace;}
 .kb-result-solution{font-size:13px;color:var(--text);line-height:1.6;}
 .match-score{float:right;background:var(--accent);color:#000;font-size:10px;font-weight:700;padding:2px 7px;border-radius:4px;font-family:DM Mono,monospace;}
-.piece-row{display:flex;gap:10px;align-items:flex-end;margin-bottom:10px;}
+.piece-row{display:flex;gap:10px;align-items:flex-end;margin-bottom:10px;flex-wrap:wrap;}
+.piece-row>div[style*="flex:2"]{min-width:150px;}
 .piece-row input{margin-bottom:0;flex:1;}
 .piece-row .qty{max-width:80px;}
 .empty{text-align:center;padding:48px 20px;color:var(--text3);}
@@ -239,7 +240,8 @@ hr{border:none;border-top:1px solid var(--border);margin:16px 0;}
         <div class="card-title"><div class="dot"></div>Pièces utilisées</div>
         <div id="pieces-list">
           <div class="piece-row">
-            <div style="flex:2"><label>Référence / Désignation</label><input type="text" class="p-ref" placeholder="Réf ou nom"></div>
+            <div style="flex:2"><label>Référence</label><input type="text" class="p-ref" placeholder="Réf (ex : I006004)"></div>
+            <div style="flex:2"><label>Désignation</label><input type="text" class="p-nom" data-auto="0" placeholder="Nom (auto si la réf est connue)"></div>
             <div class="qty"><label>Qté</label><input type="number" class="p-qty" value="1" min="1"></div>
             <div style="padding-bottom:14px"><button class="btn btn-secondary btn-sm" onclick="removePiece(this)">✕</button></div>
           </div>
@@ -351,7 +353,7 @@ hr{border:none;border-top:1px solid var(--border);margin:16px 0;}
     <div class="card">
       <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:14px;">
         <div style="font-family:'Syne',sans-serif;font-weight:700;">Catalogue de références pièces</div>
-        <button class="btn btn-primary btn-sm" onclick="openRefModal()">+ Ajouter une référence</button>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;"><button class="btn btn-secondary btn-sm" onclick="mergeDuplicateReferences()">🧹 Fusionner les doublons</button><button class="btn btn-primary btn-sm" onclick="openRefModal()">+ Ajouter une référence</button></div>
       </div>
       <div class="search-wrap"><span class="search-icon">🔍</span><input type="text" id="kb-ref-search" placeholder="Référence ou nom de la pièce..." oninput="searchReferences()" style="margin-bottom:0;font-size:15px;padding:13px 13px 13px 40px;"></div>
     </div>
@@ -740,23 +742,6 @@ hr{border:none;border-top:1px solid var(--border);margin:16px 0;}
   </div>
 </div>
 
-<div id="ref-modal" style="display:none;position:fixed;inset:0;background:rgba(0,0,0,.7);z-index:200;align-items:center;justify-content:center;padding:20px;" onclick="if(event.target===this)closeRefModal()">
-  <div style="background:var(--surface);border:1px solid var(--border);border-radius:12px;max-width:500px;width:100%;padding:24px;">
-    <div style="font-family:'Syne',sans-serif;font-weight:800;font-size:18px;margin-bottom:16px;">⚙️ Référence pièce</div>
-    <input type="hidden" id="ref-edit-id">
-    <label>Référence</label><input type="text" id="ref-code" placeholder="Ex : ROL-6205...">
-    <label>Désignation</label><input type="text" id="ref-nom" placeholder="Ex : Roulement...">
-    <label>Catégorie</label>
-    <select id="ref-cat"><option>Roulement</option><option>Joint</option><option>Courroie</option><option>Filtre</option><option>Électrique</option><option>Pneumatique</option><option>Hydraulique</option><option>Visserie</option><option>Autre</option></select>
-    <label>Machines concernées</label><input type="text" id="ref-machines" placeholder="Ex : FASSI F110...">
-    <label>Notes</label><textarea id="ref-notes" style="min-height:70px;"></textarea>
-    <div style="display:flex;gap:10px;margin-top:6px;">
-      <button class="btn btn-primary" onclick="saveReference()" style="flex:1;justify-content:center;">💾 Enregistrer</button>
-      <button class="btn btn-secondary" onclick="closeRefModal()">Annuler</button>
-    </div>
-  </div>
-</div>
-
 </div><!-- fin #app -->
 <div id="notif">✓ Enregistré</div>
 
@@ -994,6 +979,13 @@ function startListeners(){
     document.getElementById('fb-loading').style.display='none';
     showFirestoreError(err);
   });
+  db.collection('references_pieces').onSnapshot(function(snap){
+    refCatalogue=snap.docs.map(function(d){return Object.assign({},d.data(),{_fbId:d.id});});
+    try{localStorage.setItem('a7_refs_cache',JSON.stringify(refCatalogue));}catch(e){}
+    var rs=document.getElementById('kb-section-references');
+    if(rs&&rs.style.display!=='none')searchReferences();
+    refreshPieceRowsAutofill();
+  },function(err){console.error('Erreur Firestore (references_pieces) :',err);});
   db.collection('alarmes_fassi').orderBy('id','desc').onSnapshot(function(snap){alarmesFassi=mergeAlarmLists(snap.docs.map(function(d){return Object.assign({},d.data(),{_fbId:d.id});}));setFassiModel(fassiSelectedModel);renderFassiPhotos();},function(err){console.error('Erreur Firestore (alarmes_fassi) :',err);alarmesFassi=mergeAlarmLists([]);
 alarmesHiab=mergeHiabAlarmLists([]);setFassiModel(fassiSelectedModel);renderFassiPhotos();});
   db.collection('alarmes_hiab').orderBy('id','desc').onSnapshot(function(snap){alarmesHiab=mergeHiabAlarmLists(snap.docs.map(function(d){return Object.assign({},d.data(),{_fbId:d.id});}));renderAlarmes('hiab');},function(err){console.error('Erreur Firestore (alarmes_hiab) :',err);});
@@ -1143,8 +1135,193 @@ function showTab(name){
   if(name==='knowledge'){var ks=document.getElementById('kb-search');if(ks)ks.value='';var kr=document.getElementById('kb-results');if(kr)kr.innerHTML='<div class="empty"><div class="empty-icon">🔍</div><p>Tapez des mots-clés</p></div>';}
 }
 
+// =====================================================================
+// RÉFÉRENCES PIÈCES : une référence = une seule fiche (catalogue), quelle que soit l'écriture
+// =====================================================================
+var refCatalogue=(function(){try{return JSON.parse(localStorage.getItem('a7_refs_cache')||'[]')||[];}catch(e){return [];}})();
+var refUsage={};
+function normRef(s){return String(s==null?'':s).toUpperCase().normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(/[^A-Z0-9]/g,'');}
+function escAttr(v){return String(v==null?'':v).replace(/&/g,'&amp;').replace(/"/g,'&quot;').replace(/</g,'&lt;').replace(/>/g,'&gt;');}
+function isGenericRefNom(r){return !r||!r.nom||normRef(r.nom)===normRef(r.code);}
+function refTokens(input){
+  return String(input||'').split(/[\s,;|]+/).map(function(t){return t.replace(/^[(\[]+|[)\],;:.]+$/g,'');}).filter(function(t){return /[A-Za-z0-9]/.test(t);});
+}
+// Cherche une référence connue : saisie identique (casse/espaces/tirets ignorés) ou référence contenue dans le texte ("I006004 joint")
+function matchRefIn(list,input){
+  var n=normRef(input);if(!n||!list||!list.length)return null;
+  var i;
+  for(i=0;i<list.length;i++){if(normRef(list[i].code)===n)return {ref:list[i],leftover:''};}
+  var toks=refTokens(input);
+  if(toks.length>1){
+    for(var t=0;t<toks.length;t++){
+      var tn=normRef(toks[t]);
+      if(tn.length<4||!/\d/.test(tn))continue;
+      for(i=0;i<list.length;i++){
+        if(normRef(list[i].code)===tn){
+          var rest=toks.filter(function(_,k){return k!==t;}).join(' ');
+          return {ref:list[i],leftover:rest};
+        }
+      }
+    }
+  }
+  return null;
+}
+function findCatalogueRef(input){var m=matchRefIn(refCatalogue,input);return m?m.ref:null;}
+function pieceDisplay(p){
+  var m=matchRefIn(refCatalogue,p.ref);
+  var code=m?m.ref.code:p.ref;
+  var nom=(m&&!isGenericRefNom(m.ref))?m.ref.nom:(p.nom||'');
+  return code+(nom&&normRef(nom)!==normRef(code)?' — '+nom:'');
+}
+function computeRefUsage(){
+  refUsage={};
+  interventions.forEach(function(i){(i.pieces||[]).forEach(function(p){
+    var m=matchRefIn(refCatalogue,p.ref);var k=normRef(m?m.ref.code:p.ref);
+    refUsage[k]=(refUsage[k]||0)+(Number(p.qty)||1);
+  });});
+}
+function usageHtml(r){var n=refUsage[normRef(r.code)];return n?'<div style="font-size:12px;color:var(--text2);margin-top:4px;">🔧 Utilisée '+n+' fois dans les interventions</div>':'';}
+
+// --- lignes "pièces" du formulaire d'intervention ---
+function pieceRowInner(p){
+  p=p||{};
+  var m=p.ref?matchRefIn(refCatalogue,p.ref):null;
+  var catNom=(m&&!isGenericRefNom(m.ref))?m.ref.nom:'';
+  var nom=p.nom||catNom||'';
+  var auto=(catNom&&(!p.nom||p.nom===catNom))?'1':'0';
+  return '<div style="flex:2"><label>Référence</label><input type="text" class="p-ref" placeholder="Réf (ex : I006004)" value="'+escAttr(p.ref||'')+'"></div>'+
+    '<div style="flex:2"><label>Désignation</label><input type="text" class="p-nom" data-auto="'+auto+'" placeholder="Nom (auto si la réf est connue)" value="'+escAttr(nom)+'"></div>'+
+    '<div class="qty"><label>Qté</label><input type="number" class="p-qty" value="'+(parseInt(p.qty)||1)+'" min="1"></div>'+
+    '<div style="padding-bottom:14px"><button class="btn btn-secondary btn-sm" onclick="removePiece(this)">✕</button></div>';
+}
+function pieceRowHTML(p){return '<div class="piece-row">'+pieceRowInner(p)+'</div>';}
+// Remplit la désignation quand la référence est connue. commit=true (en quittant le champ) : on met aussi la référence au format du catalogue.
+function autofillPieceRow(row,commit){
+  var ri=row.querySelector('.p-ref'),ni=row.querySelector('.p-nom');if(!ri||!ni)return;
+  var v=ri.value.trim();
+  var m=v?matchRefIn(refCatalogue,v):null;
+  if(m&&!commit&&m.leftover)m=null; // pendant la frappe : uniquement une référence complète
+  if(m){
+    var cat=m.ref;
+    if(commit&&ri.value!==cat.code)ri.value=cat.code;
+    if(!isGenericRefNom(cat)){
+      if(!ni.value.trim()||ni.dataset.auto==='1'){ni.value=cat.nom;ni.dataset.auto='1';}
+    }else if(commit&&m.leftover&&!ni.value.trim()){ni.value=m.leftover;ni.dataset.auto='0';}
+  }else if(ni.dataset.auto==='1'){ni.value='';ni.dataset.auto='0';}
+}
+function refreshPieceRowsAutofill(){document.querySelectorAll('#pieces-list .piece-row').forEach(function(r){autofillPieceRow(r,false);});}
+(function(){
+  var pl=document.getElementById('pieces-list');if(!pl)return;
+  pl.addEventListener('input',function(e){
+    var t=e.target;if(!t||!t.classList)return;
+    var row=t.closest('.piece-row');if(!row)return;
+    if(t.classList.contains('p-ref'))autofillPieceRow(row,false);
+    else if(t.classList.contains('p-nom'))t.dataset.auto='0';
+  });
+  pl.addEventListener('change',function(e){
+    var t=e.target;if(t&&t.classList&&t.classList.contains('p-ref')){var row=t.closest('.piece-row');if(row)autofillPieceRow(row,true);}
+  });
+})();
+
+// --- création au catalogue (jamais de doublon : identifiant = référence normalisée) ---
+function ensureCatalogueRef(code,nom,note){
+  code=String(code||'').trim();nom=String(nom||'').trim();
+  var n=normRef(code);if(!n||!db)return Promise.resolve();
+  var m=matchRefIn(refCatalogue,code);
+  if(m){
+    var ex=m.ref,newNom=nom||m.leftover;
+    if(newNom&&isGenericRefNom(ex)&&ex._fbId&&normRef(newNom)!==n){
+      ex.nom=newNom;
+      return db.collection('references_pieces').doc(ex._fbId).update({nom:newNom}).catch(function(){});
+    }
+    return Promise.resolve();
+  }
+  var entry={code:code,nom:nom||code,cat:'Autre',machines:'',notes:note||'',createdAt:new Date().toISOString().split('T')[0]};
+  refCatalogue.push(Object.assign({_fbId:n},entry));
+  return db.collection('references_pieces').doc(n).set(entry).catch(function(e){console.error('Création référence impossible :',e);});
+}
+function ensureCataloguePieces(pieces){
+  if(!db)return;
+  (pieces||[]).forEach(function(p){ensureCatalogueRef(p.ref,p.nom,'Ajoutée automatiquement depuis une intervention le '+new Date().toLocaleDateString('fr-FR'));});
+}
+
+// --- nettoyage : fusionne les doublons existants ---
+function refScore(d){var n=normRef(d.code);return (d.nom&&normRef(d.nom)!==n?4:0)+(d.notes?2:0)+(d.machines?1:0)+(d.cat&&d.cat!=='Autre'?1:0);}
+function mergeDuplicateReferences(){
+  if(!db){alert('Connexion indisponible : réessayez une fois en ligne.');return;}
+  Promise.all([db.collection('references_pieces').get(),db.collection('knowledge_entries').get()]).then(function(res){
+    var refs=res[0].docs.map(function(d){return {id:d.id,data:Object.assign({},d.data())};});
+    var autos=res[1].docs.filter(function(d){return d.data().type==='piece';}).map(function(d){return {id:d.id,data:d.data()};});
+    var ops=[],st={dups:0,autos:autos.length,created:0,intervs:0};
+    // 1) doublons du catalogue
+    var groups={},order=[],finalList=[];
+    refs.forEach(function(r){var n=normRef(r.data.code);if(!n){finalList.push(Object.assign({_fbId:r.id},r.data));return;}if(!groups[n]){groups[n]=[];order.push(n);}groups[n].push(r);});
+    order.forEach(function(n){
+      var g=groups[n].slice().sort(function(a,b){return refScore(b.data)-refScore(a.data);});
+      var keep=g[0],merged=Object.assign({},keep.data);
+      g.slice(1).forEach(function(o){
+        st.dups++;
+        if(isGenericRefNom(merged)&&o.data.nom&&normRef(o.data.nom)!==n)merged.nom=o.data.nom;
+        if(!merged.machines&&o.data.machines)merged.machines=o.data.machines;
+        if(!merged.notes&&o.data.notes)merged.notes=o.data.notes;
+        if((!merged.cat||merged.cat==='Autre')&&o.data.cat)merged.cat=o.data.cat;
+        ops.push({t:'delete',c:'references_pieces',id:o.id});
+      });
+      if(g.length>1)ops.push({t:'update',c:'references_pieces',id:keep.id,data:merged});
+      finalList.push(Object.assign({_fbId:keep.id},merged));
+    });
+    // 2) références "apprises automatiquement" -> reprises dans le catalogue puis supprimées
+    autos.sort(function(a,b){return String(a.data.text||'').length-String(b.data.text||'').length;});
+    autos.forEach(function(a){
+      var txt=String(a.data.text||'').trim();
+      if(txt){
+        var m=matchRefIn(finalList,txt);
+        if(m){
+          var ex=m.ref,ln=m.leftover;
+          if(ln&&isGenericRefNom(ex)&&normRef(ln)!==normRef(ex.code)){ex.nom=ln;ops.push({t:'update',c:'references_pieces',id:ex._fbId,data:{nom:ln}});}
+        }else{
+          var id=normRef(txt),entry={code:txt,nom:txt,cat:'Autre',machines:a.data.machine||'',notes:'Reprise des références apprises automatiquement',createdAt:new Date().toISOString().split('T')[0]};
+          ops.push({t:'set',c:'references_pieces',id:id,data:entry});
+          finalList.push(Object.assign({_fbId:id},entry));st.created++;
+        }
+      }
+      ops.push({t:'delete',c:'knowledge_entries',id:a.id});
+    });
+    // 3) interventions : harmoniser les pièces avec le catalogue
+    interventions.forEach(function(iv){
+      if(!iv._fbId||iv._pendingSync||!(iv.pieces||[]).length)return;
+      var changed=false;
+      var np=iv.pieces.map(function(p){
+        var m=matchRefIn(finalList,p.ref);if(!m)return p;
+        var q=Object.assign({},p);
+        if(p.ref!==m.ref.code){q.ref=m.ref.code;changed=true;}
+        if(!q.nom&&m.leftover){q.nom=m.leftover;changed=true;}
+        return q;
+      });
+      var merged=[],idx={};
+      np.forEach(function(p){
+        var k=normRef(p.ref);
+        if(idx[k]!==undefined){merged[idx[k]].qty=(Number(merged[idx[k]].qty)||1)+(Number(p.qty)||1);changed=true;}
+        else{idx[k]=merged.length;merged.push(p);}
+      });
+      if(changed){st.intervs++;ops.push({t:'update',c:'interventions',id:iv._fbId,data:{pieces:merged}});}
+    });
+    if(!ops.length){notify('✅ Aucun doublon : tout est déjà propre');return;}
+    var msg='Fusion des doublons :\n• '+st.dups+' doublon(s) dans le catalogue\n• '+st.autos+' référence(s) apprise(s) automatiquement reprise(s) dans le catalogue ('+st.created+' nouvelle(s))\n• '+st.intervs+' intervention(s) harmonisée(s)\n\nContinuer ?';
+    if(!confirm(msg))return;
+    var chunks=[];for(var i=0;i<ops.length;i+=400)chunks.push(ops.slice(i,i+400));
+    chunks.reduce(function(pr,ch){
+      return pr.then(function(){
+        var b=db.batch();
+        ch.forEach(function(o){var r=db.collection(o.c).doc(o.id);if(o.t==='delete')b.delete(r);else if(o.t==='set')b.set(r,o.data);else b.update(r,o.data);});
+        return b.commit();
+      });
+    },Promise.resolve()).then(function(){notify('✅ Doublons fusionnés');searchReferences();}).catch(function(e){alert('Erreur pendant la fusion : '+e.message);});
+  }).catch(function(e){alert('Analyse impossible : '+e.message);});
+}
+
 // PIECES
-function addPiece(){var list=document.getElementById('pieces-list');var div=document.createElement('div');div.className='piece-row';div.innerHTML='<div style="flex:2"><label>Référence</label><input type="text" class="p-ref" placeholder="Réf ou nom"></div><div class="qty"><label>Qté</label><input type="number" class="p-qty" value="1" min="1"></div><div style="padding-bottom:14px"><button class="btn btn-secondary btn-sm" onclick="removePiece(this)">✕</button></div>';list.appendChild(div);}
+function addPiece(){var list=document.getElementById('pieces-list');list.insertAdjacentHTML('beforeend',pieceRowHTML());}
 function removePiece(btn){if(document.querySelectorAll('#pieces-list .piece-row').length>1)btn.closest('.piece-row').remove();}
 
 // SCAN IA D'UNE FICHE PAPIER
@@ -1220,12 +1397,14 @@ function applyScanToForm(d,dataUrl){
       if(idx===0&&firstRowEmpty){row=rowsNow[0];}
       else{
         row=document.createElement('div');row.className='piece-row';
-        row.innerHTML='<div style="flex:2"><label>Référence / Désignation</label><input type="text" class="p-ref" placeholder="Réf ou nom"></div><div class="qty"><label>Qté</label><input type="number" class="p-qty" value="1" min="1"></div><div style="padding-bottom:14px"><button class="btn btn-secondary btn-sm" onclick="removePiece(this)">✕</button></div>';
+        row.innerHTML=pieceRowInner();
         list.appendChild(row);
       }
       var label=(p.ref&&String(p.ref).trim())?p.ref:(p.designation||'');
       row.querySelector('.p-ref').value=label;
       row.querySelector('.p-qty').value=p.qty||1;
+      var pnom=row.querySelector('.p-nom');if(pnom&&p.ref&&p.designation){pnom.value=p.designation;pnom.dataset.auto='0';}
+      autofillPieceRow(row,true);
     });
     syncPiecesToKnowledgeBase(d.pieces);
   }
@@ -1235,24 +1414,11 @@ function applyScanToForm(d,dataUrl){
 
 function syncPiecesToKnowledgeBase(pieces){
   if(!db)return; // sera refait au prochain scan si la connexion revient
-  db.collection('references_pieces').get().then(function(snap){
-    var existing=snap.docs.map(function(d){return(d.data().code||'').toLowerCase().trim();});
-    pieces.forEach(function(p){
-      var ref=((p.ref&&String(p.ref).trim())||(p.designation&&String(p.designation).trim())||'');
-      if(!ref)return;
-      if(existing.indexOf(ref.toLowerCase())===-1){
-        db.collection('references_pieces').add({
-          code:ref,
-          nom:p.designation||ref,
-          cat:'Autre',
-          machines:'',
-          notes:'Ajoutée automatiquement via scan IA d\'une fiche papier le '+new Date().toLocaleDateString('fr-FR'),
-          createdAt:new Date().toISOString().split('T')[0]
-        });
-        existing.push(ref.toLowerCase());
-      }
-    });
-  }).catch(function(){});
+  (pieces||[]).forEach(function(p){
+    var code=((p.ref&&String(p.ref).trim())||(p.designation&&String(p.designation).trim())||'');
+    if(!code)return;
+    ensureCatalogueRef(code,p.designation||'','Ajoutée automatiquement via scan IA d\'une fiche papier le '+new Date().toLocaleDateString('fr-FR'));
+  });
 }
 
 // SAVE / EDIT INTERVENTION
@@ -1279,12 +1445,20 @@ function saveIntervention(){
   var tech=getTechValue();
   var machine=document.getElementById('int-machine').value.trim();
   if(!date||!tech||!machine){alert('Date, technicien et machine sont obligatoires.');return;}
-  var pieces=[];
+  var pieces=[],piecesIdx={};
   document.querySelectorAll('#pieces-list .piece-row').forEach(function(row){
     var ref=row.querySelector('.p-ref').value.trim();
+    var nomEl=row.querySelector('.p-nom');var nom=nomEl?nomEl.value.trim():'';
     var qty=parseInt(row.querySelector('.p-qty').value)||1;
-    if(ref)pieces.push({ref:ref,qty:qty});
+    if(!ref)return;
+    // Référence déjà connue (même écrite autrement) -> on réutilise celle du catalogue, pas de doublon
+    var m=matchRefIn(refCatalogue,ref);
+    if(m){if(!nom)nom=!isGenericRefNom(m.ref)?m.ref.nom:(m.leftover||'');ref=m.ref.code;}
+    var k=normRef(ref);
+    if(piecesIdx[k]!==undefined){var ex=pieces[piecesIdx[k]];ex.qty+=qty;if(!ex.nom&&nom)ex.nom=nom;}
+    else{piecesIdx[k]=pieces.length;pieces.push({ref:ref,nom:nom,qty:qty});}
   });
+  ensureCataloguePieces(pieces);
   var editId=document.getElementById('int-edit-id').value;
   var data={date:date,tech:tech,machine:machine,
     entreprise:document.getElementById('int-entreprise').value.trim(),
@@ -1372,9 +1546,7 @@ function editIntervention(fbId){
     document.getElementById('int-obs').value=i.obs||'';
     document.getElementById('int-duree').value=i.duree||'';
     if(i.pieces&&i.pieces.length){
-      document.getElementById('pieces-list').innerHTML=i.pieces.map(function(p){
-        return '<div class="piece-row"><div style="flex:2"><label>Référence</label><input type="text" class="p-ref" value="'+p.ref+'"></div><div class="qty"><label>Qté</label><input type="number" class="p-qty" value="'+p.qty+'" min="1"></div><div style="padding-bottom:14px"><button class="btn btn-secondary btn-sm" onclick="removePiece(this)">✕</button></div></div>';
-      }).join('');
+      document.getElementById('pieces-list').innerHTML=i.pieces.map(function(p){return pieceRowHTML(p);}).join('');
     }
     document.getElementById('int-edit-id').value=fbId;
     var banner=document.getElementById('edit-banner');
@@ -1393,7 +1565,7 @@ function resetForm(){
   document.getElementById('int-prio').value='normale';
   document.getElementById('int-type').value='Corrective';
   document.getElementById('int-statut').value='Terminée';
-  document.getElementById('pieces-list').innerHTML='<div class="piece-row"><div style="flex:2"><label>Référence</label><input type="text" class="p-ref" placeholder="Réf ou nom"></div><div class="qty"><label>Qté</label><input type="number" class="p-qty" value="1" min="1"></div><div style="padding-bottom:14px"><button class="btn btn-secondary btn-sm" onclick="removePiece(this)">✕</button></div></div>';
+  document.getElementById('pieces-list').innerHTML=pieceRowHTML();
   var pp=document.getElementById('photo-preview');if(pp)pp.innerHTML='';
   var sp=document.getElementById('scan-preview');if(sp)sp.innerHTML='';
   currentPhotos=[];
@@ -1527,7 +1699,7 @@ function showDetail(fbId){
   if(i.cause)html+='<div style="margin-bottom:14px;"><div style="font-size:12px;font-weight:600;color:var(--text2);text-transform:uppercase;margin-bottom:5px;">Cause</div><div style="background:var(--surface2);border-radius:7px;padding:10px 14px;font-size:13px;line-height:1.7;">'+i.cause+'</div></div>';
   if(i.solution)html+='<div style="margin-bottom:14px;"><div style="font-size:12px;font-weight:600;color:var(--success);text-transform:uppercase;margin-bottom:5px;">Solution</div><div style="background:var(--surface2);border-radius:7px;padding:10px 14px;font-size:13px;line-height:1.7;">'+i.solution+'</div></div>';
   if(i.obs)html+='<div style="margin-bottom:14px;"><div style="font-size:12px;font-weight:600;color:var(--text2);text-transform:uppercase;margin-bottom:5px;">Observations</div><div style="background:var(--surface2);border-radius:7px;padding:10px 14px;font-size:13px;line-height:1.7;">'+i.obs+'</div></div>';
-  if((i.pieces||[]).length)html+='<hr><div style="font-size:12px;font-weight:600;color:var(--text2);text-transform:uppercase;margin-bottom:8px;">Pièces</div><div>'+i.pieces.map(function(p){return'<span class="tag">📦 '+p.ref+' × '+p.qty+'</span>';}).join(' ')+'</div>';
+  if((i.pieces||[]).length)html+='<hr><div style="font-size:12px;font-weight:600;color:var(--text2);text-transform:uppercase;margin-bottom:8px;">Pièces</div><div>'+i.pieces.map(function(p){return'<span class="tag">📦 '+pieceDisplay(p)+' × '+p.qty+'</span>';}).join(' ')+'</div>';
   if((i.photos||[]).length)html+='<hr><div style="font-size:12px;font-weight:600;color:var(--text2);text-transform:uppercase;margin-bottom:8px;">Photos</div><div style="display:flex;flex-wrap:wrap;gap:8px;">'+i.photos.map(function(p){return'<img src="'+p+'" style="width:120px;height:90px;object-fit:cover;border-radius:8px;">';}).join('')+'</div>';
   html+='<hr><div style="text-align:right;"><button class="btn btn-primary" onclick="printIntervention(\''+i._fbId+'\')">🖨 PDF</button></div>';
   document.getElementById('modal-content').innerHTML=html;
@@ -1546,7 +1718,7 @@ function printIntervention(fbId){
   (i.cause?'<div class="sec"><div class="st">Cause</div><div class="sc">'+i.cause+'</div></div>':'')+
   (i.solution?'<div class="sec"><div class="st">Solution</div><div class="sc">'+i.solution+'</div></div>':'')+
   (i.obs?'<div class="sec"><div class="st">Observations</div><div class="sc">'+i.obs+'</div></div>':'')+
-  ((i.pieces||[]).length?'<div class="sec"><div class="st">Pièces</div><div>'+i.pieces.map(function(p){return'<span style="background:#f5c200;color:#000;padding:2px 8px;border-radius:20px;font-size:11px;font-weight:700;margin:2px;display:inline-block;">'+p.ref+' x'+p.qty+'</span>';}).join('')+'</div></div>':'')+
+  ((i.pieces||[]).length?'<div class="sec"><div class="st">Pièces</div><div>'+i.pieces.map(function(p){return'<span style="background:#f5c200;color:#000;padding:2px 8px;border-radius:20px;font-size:11px;font-weight:700;margin:2px;display:inline-block;">'+pieceDisplay(p)+' x'+p.qty+'</span>';}).join('')+'</div></div>':'')+
   '<div class="footer"><span>A7HYDRO</span><span>Imprimé le '+new Date().toLocaleDateString('fr-FR')+'</span></div>'+
   '<script>window.onload=function(){window.print();}<\/script></body></html>');
   win.document.close();
@@ -1593,7 +1765,6 @@ function refreshWeather(){
 function normalizeKBText(v){return String(v||'').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(/[^a-z0-9]+/g,' ').trim().replace(/\s+/g,' ');}
 function collectKnowledgeCandidates(data){
   var out=[];function add(type,text,extra){text=String(text||'').trim();if(!text)return;out.push(Object.assign({type:type,text:text,key:normalizeKBText(type+' '+text)},extra||{}));}
-  (data.pieces||[]).forEach(function(p){add('piece',p.ref||p.designation,{quantity:p.qty||1});});
   add('panne',data.symptomes);add('panne',data.cause);add('solution',data.solution);add('observation',data.obs);
   var all=[data.symptomes,data.cause,data.solution,data.obs].filter(Boolean).join(' ');var patterns=[/\b(?:alarme|alarm|erreur|code erreur|fault|defaut|défaut)\s*(?:fassi|hiab)?\s*(?:code\s*)?(?:n[°o]?\s*)?([0-9]{1,4})\b/gi,/\b(?:fassi|hiab)\s*(?:alarme|alarm|erreur|error)\s*([0-9]{1,4})\b/gi,/\b(?:code|error|err)\s*([0-9]{1,4})\b/gi];
   patterns.forEach(function(re){var m;while((m=re.exec(all))!==null)add('alarme',m[0]);});return out;
@@ -1684,7 +1855,7 @@ function searchByEntreprise(){
 }
 
 // REFERENCES
-function openRefModal(editId){
+function openRefModal(editId,prefillCode){
   document.getElementById('ref-edit-id').value=editId||'';
   if(editId){
     if(!db){alert('Connexion indisponible : réessayez une fois en ligne.');return;}
@@ -1696,6 +1867,7 @@ function openRefModal(editId){
   } else {
     ['ref-code','ref-nom','ref-machines','ref-notes'].forEach(function(id){document.getElementById(id).value='';});
     document.getElementById('ref-cat').value='Autre';
+    if(prefillCode)document.getElementById('ref-code').value=prefillCode;
   }
   document.getElementById('ref-modal').style.display='flex';
 }
@@ -1705,8 +1877,11 @@ function saveReference(){
   if(!code||!nom){alert('Référence et nom obligatoires.');return;}
   if(!db){alert('Connexion indisponible : les références pièces nécessitent une connexion. Réessayez une fois en ligne.');return;}
   var editId=document.getElementById('ref-edit-id').value;
+  // Anti-doublon : même référence (écrite autrement) déjà au catalogue -> on modifie l'existante
+  var dupRef=refCatalogue.find(function(r){return normRef(r.code)===normRef(code)&&r._fbId!==editId;});
+  if(dupRef){alert('La référence "'+dupRef.code+'" existe déjà au catalogue ('+(dupRef.nom||'sans nom')+'). Je t\'ouvre l\'existante pour la modifier au lieu d\'en créer une deuxième.');closeRefModal();openRefModal(dupRef._fbId);return;}
   var data={code:code,nom:nom,cat:document.getElementById('ref-cat').value,machines:document.getElementById('ref-machines').value.trim(),notes:document.getElementById('ref-notes').value.trim(),createdAt:new Date().toISOString().split('T')[0]};
-  var promise=editId?db.collection('references_pieces').doc(editId).set(data):db.collection('references_pieces').add(data);
+  var promise=editId?db.collection('references_pieces').doc(editId).set(data):db.collection('references_pieces').doc(normRef(code)).set(data);
   promise.then(function(){closeRefModal();searchReferences();notify('Référence enregistrée !');}).catch(function(e){alert('Erreur: '+e.message);});
 }
 function searchReferences(){
@@ -1715,19 +1890,20 @@ function searchReferences(){
   if(!db){el.innerHTML='<div class="empty"><div class="empty-icon">📵</div><p>Catalogue indisponible hors-ligne. Reconnectez-vous pour y accéder.</p></div>';return;}
   db.collection('references_pieces').get().then(function(snap){
     var refs=snap.docs.map(function(d){return Object.assign({},d.data(),{_fbId:d.id});});
+    var allRefs=refs.slice();computeRefUsage();
     if(q)refs=refs.filter(function(r){return(r.code||'').toLowerCase().includes(q)||(r.nom||'').toLowerCase().includes(q)||(r.cat||'').toLowerCase().includes(q);});
     var fromInterv=[];
-    if(q){var found={};interventions.forEach(function(i){(i.pieces||[]).forEach(function(p){if((p.ref||'').toLowerCase().includes(q)){var k=p.ref.toLowerCase();if(!found[k])found[k]={ref:p.ref,count:0,items:[]};found[k].count++;found[k].items.push({machine:i.machine,date:i.date,tech:i.tech});}});});fromInterv=Object.values(found);}
+    if(q){var found={};interventions.forEach(function(i){(i.pieces||[]).forEach(function(p){if((p.ref||'').toLowerCase().includes(q)){var k=normRef(p.ref);if(!found[k])found[k]={ref:p.ref,count:0,items:[]};found[k].count++;found[k].items.push({machine:i.machine,date:i.date,tech:i.tech});}});});fromInterv=Object.values(found).filter(function(x){return !matchRefIn(allRefs,x.ref);});}
     if(!refs.length&&!fromInterv.length&&q){el.innerHTML='<div class="empty"><div class="empty-icon">⚙️</div><p>Aucune référence pour "'+q+'"</p></div>';return;}
     if(!q&&!refs.length){el.innerHTML='<div class="empty"><div class="empty-icon">⚙️</div><p>Aucune référence. Cliquez sur "+ Ajouter".</p></div>';return;}
     var html='';
     if(refs.length){
       html+='<div style="font-weight:700;font-size:13px;color:var(--accent);margin-bottom:10px;">📚 Catalogue</div>';
-      html+=refs.map(function(r){return'<div class="card" style="margin-bottom:10px;padding:14px 16px;"><div style="display:flex;justify-content:space-between;align-items:flex-start;gap:10px;"><div style="flex:1;"><div style="display:flex;align-items:center;gap:10px;margin-bottom:6px;"><span style="font-size:18px;font-weight:700;color:var(--accent);">'+r.code+'</span><span class="tag">'+r.cat+'</span></div><div style="font-size:14px;font-weight:600;">'+r.nom+'</div>'+(r.machines?'<div style="font-size:12px;color:var(--accent2);margin-top:4px;">🔧 '+r.machines+'</div>':'')+(r.notes?'<div style="font-size:12px;color:var(--text2);margin-top:4px;">📝 '+r.notes+'</div>':'')+'</div><div style="display:flex;gap:6px;"><button class="btn btn-secondary btn-sm" onclick="openRefModal(\''+r._fbId+'\')">✏</button><button class="btn btn-danger btn-sm" onclick="deleteReference(\''+r._fbId+'\')">🗑</button></div></div></div>';}).join('');
+      html+=refs.map(function(r){return'<div class="card" style="margin-bottom:10px;padding:14px 16px;"><div style="display:flex;justify-content:space-between;align-items:flex-start;gap:10px;"><div style="flex:1;"><div style="display:flex;align-items:center;gap:10px;margin-bottom:6px;"><span style="font-size:18px;font-weight:700;color:var(--accent);">'+r.code+'</span><span class="tag">'+r.cat+'</span></div><div style="font-size:14px;font-weight:600;">'+r.nom+'</div>'+usageHtml(r)+(r.machines?'<div style="font-size:12px;color:var(--accent2);margin-top:4px;">🔧 '+r.machines+'</div>':'')+(r.notes?'<div style="font-size:12px;color:var(--text2);margin-top:4px;">📝 '+r.notes+'</div>':'')+'</div><div style="display:flex;gap:6px;"><button class="btn btn-secondary btn-sm" onclick="openRefModal(\''+r._fbId+'\')">✏</button><button class="btn btn-danger btn-sm" onclick="deleteReference(\''+r._fbId+'\')">🗑</button></div></div></div>';}).join('');
     }
     if(fromInterv.length){
       html+='<div style="font-weight:700;font-size:13px;color:var(--accent2);margin:16px 0 10px;">🔧 Dans les interventions</div>';
-      html+=fromInterv.map(function(p){return'<div class="card" style="margin-bottom:10px;padding:14px 16px;border-color:var(--accent2);"><div style="font-size:18px;font-weight:700;color:var(--accent2);margin-bottom:6px;">'+p.ref+'</div><div style="font-size:12px;color:var(--text2);margin-bottom:8px;">Utilisée '+p.count+' fois</div>'+p.items.slice(0,3).map(function(i){return'<div style="font-size:11px;color:var(--text3);">'+formatDate(i.date)+' · '+i.machine+'</div>';}).join('')+'<button class="btn btn-secondary btn-sm" style="margin-top:8px;" onclick="document.getElementById(\'ref-code\').value=\''+p.ref+'\';openRefModal()">+ Ajouter au catalogue</button></div>';}).join('');
+      html+=fromInterv.map(function(p){return'<div class="card" style="margin-bottom:10px;padding:14px 16px;border-color:var(--accent2);"><div style="font-size:18px;font-weight:700;color:var(--accent2);margin-bottom:6px;">'+p.ref+'</div><div style="font-size:12px;color:var(--text2);margin-bottom:8px;">Utilisée '+p.count+' fois</div>'+p.items.slice(0,3).map(function(i){return'<div style="font-size:11px;color:var(--text3);">'+formatDate(i.date)+' · '+i.machine+'</div>';}).join('')+'<button class="btn btn-secondary btn-sm" style="margin-top:8px;" onclick="openRefModal(null,\''+p.ref+'\')">+ Ajouter au catalogue</button></div>';}).join('');
     }
     el.innerHTML=html;
   }).catch(function(){el.innerHTML='<div class="empty"><div class="empty-icon">⚠️</div><p>Erreur.</p></div>';});
